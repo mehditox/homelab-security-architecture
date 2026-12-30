@@ -6,25 +6,7 @@ All IPs and subnets below (like `10.10.x.0/24`) are placeholders. Real LAN/Tails
 
 ## Overview
 
-```mermaid
-flowchart TD
-    Me["Phone / Laptop"] --> TS["Tailscale Mesh + Tailscale SSH"]
-    Me --> CF["Cloudflare Tunnel"]
-    Me --> VLESS["VLESS + DoH"]
-
-    TS --> PVE["Proxmox VE (Intel N100, 7.5 GB RAM)"]
-    CF --> PVE
-    VLESS --> PVE
-
-    PVE --> CT100["CT 100: Media Stack + VPN Gateway (10.10.20.0/24)"]
-    PVE --> CT103["CT 103: AdGuard Home + Portainer Agent (10.10.10.0/24)"]
-    PVE --> CT104["CT 104: OpenCanary Honeypot (10.10.99.0/24)"]
-    PVE --> CT105["CT 105: Open WebUI + Colab GPU Proxy (10.10.40.0/24)"]
-
-    CT100 -->|WireGuard wg0 + fwmark| WG["WireGuard Upstream (vpn-geo CLI)"]
-    CT105 -->|OAuth + Colab MCP| COLAB["Ephemeral Colab GPU (G4 / A100 / L4)"]
-    COLAB -->|Tailscale userspace + Ollama| CT105
-```
+![Homelab Architecture](docs/architecture.svg)
 
 ## What's Running on Proxmox
 
