@@ -1,22 +1,24 @@
-# Homelab: Proxmox Zero-Trust Infrastructure & Automated Active Defense SIEM
+# Homelab: Proxmox Zero-Trust Infrastructure, On-Demand GPU AI & Automated Active Defense
 
-A hands-on infrastructure, network security, and SecOps engineering lab built on bare-metal **Proxmox VE**, **policy-based WireGuard & Tailscale Zero Trust routing**, **DNS filtering**, and **automated SIEM active defense**. Designed to model enterprise segmentation, kernel-level performance tuning, least-privilege automation, and encrypted CGNAT-bypass access without exposing public ingress ports.
+A hands-on infrastructure, network security, and SecOps engineering lab built on bare-metal **Proxmox VE**, **policy-based WireGuard & Tailscale Zero Trust routing**, **DNS filtering**, **isolated honeypot telemetry**, and an **on-demand ephemeral Colab GPU AI gateway**. Designed to reflect real resource constraints (Intel N100, 7.5 GiB RAM), least-privilege automation, encrypted CGNAT-bypass access with zero exposed public ingress ports, and honest documentation of what runs live vs. what runs as standalone lab exercises.
 
 > [!NOTE]
-> **Sanitization Notice:** All IP addresses, VLAN IDs, and subnets shown below (e.g., `10.10.x.0/24`) are sanitized RFC 1918 placeholder examples. Real LAN/Tailscale/WireGuard IPs, hostnames, API tokens, and credentials have been omitted.
+> **Sanitization Notice:** All IP addresses, VLAN IDs, and subnets shown below (e.g., `10.10.x.0/24`) are sanitized RFC 1918 placeholder examples. Real LAN/Tailscale/WireGuard IPs, hostnames, tailnet domains, OAuth credentials, auth keys, and API tokens have been omitted.
 
 ## Table of Contents
 
 - [Architecture Overview](#architecture-overview)
-- [Lab 1: Proxmox VE Virtualization, Zero Trust & Policy-Based VPN Lab](#lab-1-proxmox-ve-virtualization-zero-trust--policy-based-vpn-lab)
-- [Lab 2: SIEM & Automated Active Defense Lab](#lab-2-siem--automated-active-defense-lab)
+- [Live Proxmox VE Inventory](#live-proxmox-ve-inventory)
+- [Lab 1: Proxmox VE, Zero Trust Networking & Media/Ops Stack](#lab-1-proxmox-ve-zero-trust-networking--mediaops-stack)
+- [Lab 2: On-Demand Ephemeral GPU AI Gateway (Open WebUI + Colab MCP)](#lab-2-on-demand-ephemeral-gpu-ai-gateway-open-webui--colab-mcp)
+- [Lab 3: Honeypot & SIEM Active Defense Lab](#lab-3-honeypot--siem-active-defense-lab)
 - [Planned Upgrades](#planned-upgrades)
 
 ---
 
 ## Architecture Overview
 
-Remote administration and service access traverse encrypted overlay and Zero Trust tunnels—eliminating exposed public ports while bypassing ISP CGNAT. Workloads are isolated across dedicated Proxmox LXC containers and VMs with host-level firewall policies, network-wide DNS filtering, and policy-based WireGuard egress routing.
+Remote administration and service access traverse encrypted overlay and Zero Trust tunnels—eliminating exposed public ports while bypassing ISP CGNAT. Workloads are split into four lean, single-purpose Proxmox LXC containers sized carefully for an **Intel N100 (4 cores, 7.5 GiB RAM)** host with LVM thin provisioning and tuned swap/kernel settings.
 
 ```mermaid
 flowchart TD
@@ -25,61 +27,94 @@ flowchart TD
     Access --> CF["Cloudflare Zero Trust Tunnel"]
     Access --> VLESS["VLESS VPN + DNS-over-HTTPS (DoH)"]
 
-    TS --> PVE["Proxmox VE Bare-Metal Host (Intel N100, LVM Thin Pool, zram)"]
+    TS --> PVE["Proxmox VE Host (Intel N100, 4c / 7.5 GiB RAM, LVM Thin Pool, zram)"]
     CF --> PVE
     VLESS --> PVE
 
-    PVE --> DNS["Unprivileged LXC: AdGuard Home DNS Filtering (10.10.10.0/24 - Sanitized)"]
-    PVE --> GW["Gateway / App LXC: WireGuard wg0 + Tailscale Exit Node + Docker Bridge (10.10.20.0/24 - Sanitized)"]
-    PVE --> Z3["Security / SIEM Zone: Wazuh & Splunk (10.10.30.0/24 - Sanitized)"]
-    PVE --> Z4["Isolated Honeypot Zone (10.10.99.0/24 - Sanitized)"]
+    PVE --> CT100["LXC 100: Gateway & Self-Hosted Docker Stack (10.10.20.0/24)"]
+    PVE --> CT103["LXC 103: AdGuard Home DNS + Portainer Agent (10.10.10.0/24)"]
+    PVE --> CT104["LXC 104: OpenCanary Honeypot (10.10.99.0/24)"]
+    PVE --> CT105["LXC 105: Open WebUI + On-Demand Colab MCP Proxy (10.10.40.0/24)"]
 
-    GW -->|fwmark Policy Routing via wg0| WG["Encrypted WireGuard Upstream Relay (API-Switched via vpn-geo)"]
-    GW -->|Syslog & Agent Telemetry| Z3
-    Z4 -->|Captured Recon & Auth Logs| Z3
+    CT100 -->|fwmark Policy Routing via wg0| WG["WireGuard Upstream Relay (vpn-geo CLI)"]
+    CT105 -->|OAuth + Colab MCP API| COLAB["Ephemeral Colab GPU VM (G4 96 GB / A100 80 GB / L4 24 GB)"]
+    COLAB -->|Userspace Tailscale + Ollama 11434| CT105
 ```
 
 ---
 
-## Lab 1: Proxmox VE Virtualization, Zero Trust & Policy-Based VPN Lab
+## Live Proxmox VE Inventory
 
-**Timeline:** Jan 2026 – Present  
-**Tech Stack:** Proxmox VE (Intel N100), Ubuntu / Debian Linux, WireGuard (`wg0` with `fwmark` policy routing), Tailscale (Exit Node & Tailscale SSH), Cloudflare Zero Trust Tunnels, VLESS VPN, AdGuard Home, DNS-over-HTTPS (DoH), Docker Compose, Linux Firewalls, Bash
+| CT ID | Role | Sizing (Cores / RAM / Swap / Disk) | Isolation & Devices | Key Services |
+| :--- | :--- | :--- | :--- | :--- |
+| **100** | App/Media & VPN Gateway | 4c / 5.0 GiB / 1.0 GiB / 340 GiB | `nesting=1`, `onboot=1`, `/dev/net/tun`, `/dev/dri` (Intel QuickSync) | Docker Compose stack (Jellyfin, Sonarr, Radarr, Prowlarr, Bazarr, Seerr, qBittorrent, Threadfin, FlareSolverr, Homepage, Uptime Kuma, Portainer, ntfy, Watchtower), Tailscale Exit Node & Tailscale SSH |
+| **103** | Network-Wide DNS | 1c / 1.0 GiB / 512 MiB / 8 GiB | `unprivileged=1`, `nesting=1`, `onboot=1` | AdGuard Home, Portainer Agent |
+| **104** | Isolated Honeypot | 1c / 512 MiB / 256 MiB / 4 GiB | `unprivileged=1`, `firewall=1`, `onboot=1` | OpenCanary (`/opt/opencanary`) |
+| **105** | Private AI Gateway | 2c / 1.5 GiB / 1.0 GiB / 12 GiB | `unprivileged=1`, `nesting=1`, `onboot=1`, `/dev/net/tun` | Open WebUI (Docker, lean remote-only config), Tailscale, `ollama-host-proxy.service` |
 
-### Key Engineering Highlights
-
-- **Policy-Based Whole-Node VPN & Zero-Trust Exit Node:**
-  - Replaced nested container VPNs with a clean **single-tunnel host WireGuard (`wg0`)** architecture using Linux policy routing (`fwmark` + dedicated routing table) to eliminate double-VPN conflicts and route the node, isolated Docker bridge workloads, and **Tailscale Exit Node** traffic cleanly.
-  - Enabled **Tailscale SSH** alongside **Cloudflare Zero Trust Tunnels** and **VLESS VPN** to achieve CGNAT-bypass remote administration with zero open public ingress ports.
-- **Least-Privilege VPN Relay Automation (`vpn-geo` CLI):**
-  - Built a custom Bash CLI (`vpn-geo`) backed by a scoped `NOPASSWD` `sudoers` helper (`/usr/local/sbin/vpn-geo-apply`) to query upstream WireGuard relay APIs and dynamically rotate active tunnel endpoints by region in ~2 seconds—limiting root privileges strictly to the configuration apply wrapper.
-- **Segmented LXC Design & Hardware Passthrough:**
-  - Deployed **AdGuard Home** inside a dedicated **unprivileged LXC** (`unprivileged=1`, `nesting=1`, `protection=1`) for network-wide DNS filtering and encrypted DNS-over-HTTPS (DoH).
-  - Configured isolated containerized microservices via **Docker Compose** on a dedicated application/gateway LXC with `/dev/net/tun` and Intel QuickSync (`/dev/dri`) hardware transcoding passthrough, `onboot=1` resilience, and container protection flags.
-- **Hypervisor, Storage & Linux Kernel Tuning:**
-  - Managed **LVM thin-provisioning** (`local-lvm`) with live filesystem expansion and `pct fstrim` thin-pool block reclamation.
-  - Hardened host logging by capping `systemd-journald` retention (`256M` / `14day`), configured prioritized **zram** compressed swap ahead of disk swap, and tuned `/etc/sysctl.d/` kernel parameters (`vm.swappiness=15`, `vm.vfs_cache_pressure=50`, and `2.5 MB` UDP socket buffers for WireGuard/Tailscale throughput).
+**Host Storage & Kernel Tuning (`pve`):**
+- **Thin Pool:** `local-lvm` (`~363 GiB` thin pool) + dedicated `60 GiB` `rclone-cache` logical volume; periodic `pct fstrim` reclamation.
+- **Swap & Memory:** `11 GiB` total swap (prioritized compressed **zram** + disk swap).
+- **Sysctl (`/etc/sysctl.d/99-proxmox-opt.conf`):** `vm.swappiness=15`, `vm.vfs_cache_pressure=50`, `net.core.rmem_max=2500000`, `net.core.wmem_max=2500000` for responsive WireGuard/Tailscale UDP throughput.
+- **Logging (`/etc/systemd/journald.conf.d/99-size.conf`):** `systemd-journald` capped at `256M` / `14day` retention.
 
 ---
 
-## Lab 2: SIEM & Automated Active Defense Lab
+## Lab 1: Proxmox VE, Zero Trust Networking & Media/Ops Stack
 
-**Timeline:** Dec 2025 – Present  
-**Tech Stack:** Wazuh, Splunk, Linux Firewalls (`iptables` / `nftables`), Isolated Network Honeypots
+**Tech Stack:** Proxmox VE (Intel N100), Ubuntu 24.04 / Debian Linux, WireGuard (`wg0` with `fwmark` policy routing), Tailscale (Exit Node & Tailscale SSH), Cloudflare Zero Trust Tunnels, VLESS VPN, AdGuard Home (DoH), Docker Compose, Linux Firewalls, Bash
 
 ### Key Engineering Highlights
 
-- **SIEM Telemetry & Alert Tuning:** Administered **Wazuh** and **Splunk** to ingest, parse, and correlate host and network telemetry, tuning custom detection rules and alert thresholds to filter baseline noise and surface high-severity threats.
-- **Automated Active Defense:** Implemented automated active-response workflows to detect inbound SSH brute-force attempts and Nmap reconnaissance scans and dynamically block offending source IPs via host firewall rules.
-- **Network Honeypots & Triage:** Deployed isolated network honeypots to safely capture unauthorized lateral movement and early-stage reconnaissance, using trapped activity for real-time alert triage and rule validation.
+- **Policy-Based VPN & Zero-Trust Access:**
+  - Uses Linux policy routing (`fwmark` + dedicated routing table) on WireGuard (`wg0`) alongside **Tailscale Exit Node**, **Tailscale SSH**, **Cloudflare Zero Trust Tunnels**, and **VLESS VPN** for CGNAT-bypass remote administration with zero open public ingress ports.
+  - Built a least-privilege Bash CLI (`vpn-geo`) backed by a scoped `NOPASSWD` `sudoers` wrapper to query upstream WireGuard relay APIs and rotate active regional endpoints quickly without granting broad root access.
+- **Segmented Unprivileged LXCs & Hardware Passthrough:**
+  - Isolates **AdGuard Home** (CT 103), **OpenCanary** (CT 104), and **Open WebUI** (CT 105) as unprivileged LXC containers.
+  - Passes `/dev/dri` (`card1`/`renderD128`) into CT 100 for **Intel QuickSync / VAAPI** hardware transcoding in Jellyfin and `/dev/net/tun` into CT 100 and CT 105 for Tailscale mesh connectivity.
+- **Self-Hosted Ops & Reliability:**
+  - Monitors uptime and services with **Uptime Kuma**, **Homepage**, and **ntfy** push notifications; manages containers via **Portainer** (+ `portainer_agent` on CT 103) and automated updates via **Watchtower**.
+  - Tuned indexer/search profiles and disabled upgrade loops on media automation (`Sonarr`/`Radarr`/`Prowlarr`/`Bazarr`/`Seerr`) to eliminate duplicate-search contention.
 
-### Automated Active-Response Flow
+---
+
+## Lab 2: On-Demand Ephemeral GPU AI Gateway (Open WebUI + Colab MCP)
+
+**Tech Stack:** Open WebUI (Docker), Python (`ollama-host-proxy.py`), systemd, Tailscale (userspace networking + `tailscale serve`), Google Colab MCP (`colaboratory.googleapis.com/mcp`), Ollama, OAuth 2.0
+
+### Why It Exists
+The Intel N100 host has no discrete GPU. Rather than paying for an always-on cloud GPU or overloading the 7.5 GiB homelab host, **CT 105 (`open-webui`)** acts as an always-on, lightweight private chat frontend that provisions **ephemeral cloud GPUs on demand** over an unbilled GCP project (`colab-mcp-free` — billing explicitly disabled and verified).
+
+### Architecture & Safety Controls
+
+- **Lean Open WebUI Container (CT 105):** Runs with local RAG embedding, STT, and TTS engines disabled (`~660 MiB` RAM used) on host networking, reachable privately over Tailscale.
+- **Smart Virtual Ollama Proxy (`ollama-host-proxy.service`):**
+  - Always exposes a curated catalog of **11 models** across high-VRAM (`qwen3.8:27b-q8_0`, `qwen3-coder-next`, `qwen4`, `llama3.3:70b`, `deepseek-r1:70b`, `gpt-oss:120b`) and L4-compatible tiers (`qwen3.5:9b`, `qwen3-coder:30b`, `devstral-small-2`, and abliterated research models) even while no GPU is running.
+  - Maps each model to its minimum VRAM tier (`G4 96 GB` → `A100 80 GB` → `L4 24 GB`). If the required GPU is unavailable, streams a clear error directly into chat suggesting compatible fallback models.
+  - Rewrites `Host: localhost:11434` on proxied requests to satisfy Ollama's strict host-header check over Tailscale.
+- **Ephemeral Worker Bootstrap:**
+  - Provisions runtimes via `create_runtime` (with UUID `requestId` idempotency and `DEADLINE_EXCEEDED` retry).
+  - Bootstraps `zstd`, **Tailscale** (`--tun=userspace-networking`, reusable **ephemeral** auth key), and **Ollama** bound strictly to `127.0.0.1:11434` exposed only to the tailnet via `tailscale serve --bg --tcp 11434`.
+- **Cost & Access Guardrails:**
+  - Single-runtime startup lock prevents double-spawns on concurrent requests.
+  - **6-minute idle reaper (`IDLE_TIMEOUT_SECONDS=360`):** Background thread automatically calls `delete_runtime` after 6 minutes of inactivity so GPUs never stay up burning Compute Units.
+  - Credentials (`COLAB_REFRESH_TOKEN`, `TS_AUTHKEY`, OAuth client) live solely in `/etc/colab-proxy.env` (`chmod 600`), never committed to git.
+  - OAuth app intentionally kept in **Testing** mode (unverified, single test user, periodic 7-day token refresh via `/usr/local/bin/colab-auth.py`).
+
+---
+
+## Lab 3: Honeypot & SIEM Active Defense Lab
+
+**Tech Stack:** OpenCanary (live on CT 104), Wazuh, Splunk, Linux Firewalls (`iptables` / `nftables`)
+
+- **Live on Proxmox (CT 104):** Unprivileged, firewall-enabled **OpenCanary** honeypot container (`/opt/opencanary`) deployed with minimal footprint (`512 MiB` RAM) to safely capture unauthorized reconnaissance and auth attempts.
+- **Standalone SIEM & Active Defense Exercises:** Administered **Wazuh** and **Splunk** in separate lab environments to ingest host/network telemetry, tune custom detection rules, and automate active-response firewall blocks against simulated SSH brute-force and Nmap scans. *(Not permanently resident on the N100 host to preserve RAM headroom.)*
 
 ```mermaid
 sequenceDiagram
     participant Attacker as "Unauthorized Scanner / Attacker"
-    participant Host as "Linux Host / Isolated Honeypot"
-    participant Agent as "Wazuh Agent"
+    participant Host as "Linux Host / OpenCanary Honeypot"
+    participant Agent as "Wazuh Agent (Lab)"
     participant Manager as "Wazuh Manager (SIEM)"
     participant FW as "Host Firewall"
 
@@ -95,6 +130,7 @@ sequenceDiagram
 
 ## Planned Upgrades
 
-- [ ] Enable **Proxmox VE built-in Firewall (`pve-firewall`)** and strict `nftables` micro-segmentation rules between LXC zones (zero extra VM/RAM overhead on the Intel N100 host).
-- [ ] Forward **AdGuard Home** DNS query logs and host `auditd` / firewall logs for lightweight DNS threat hunting and anomaly detection.
+- [ ] Forward **OpenCanary** (CT 104) and **AdGuard Home** (CT 103) logs to a centralized lightweight collector or cloud SIEM lab for live alert correlation.
+- [ ] Enforce stricter **`pve-firewall` / `nftables`** inter-LXC micro-segmentation policies (isolating CT 104 honeypot egress/lateral movement explicitly).
+- [ ] Add automated **LVM thin-pool usage alerting** via `ntfy` and schedule periodic off-host backups of `/etc/pve`, CT configs, and Open WebUI data.
 - [ ] Offload multi-subnet firewall, IDS, and identity governance labs to **Microsoft Azure / Entra ID** (aligned with SC-300 & Terraform Infrastructure-as-Code).
