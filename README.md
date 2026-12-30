@@ -50,7 +50,7 @@ flowchart TD
 | **100** | App/Media & VPN Gateway | 4c / 5.0 GiB / 1.0 GiB / 340 GiB | `nesting=1`, `onboot=1`, `/dev/net/tun`, `/dev/dri` (Intel QuickSync) | Docker Compose stack (Jellyfin, Sonarr, Radarr, Prowlarr, Bazarr, Seerr, qBittorrent, Threadfin, FlareSolverr, Homepage, Uptime Kuma, Portainer, ntfy, Watchtower), Tailscale Exit Node & Tailscale SSH |
 | **103** | Network-Wide DNS | 1c / 1.0 GiB / 512 MiB / 8 GiB | `unprivileged=1`, `nesting=1`, `onboot=1` | AdGuard Home, Portainer Agent |
 | **104** | Isolated Honeypot | 1c / 512 MiB / 256 MiB / 4 GiB | `unprivileged=1`, `firewall=1`, `onboot=1` | OpenCanary (`/opt/opencanary`) |
-| **105** | Private AI Gateway | 2c / 1.5 GiB / 1.0 GiB / 12 GiB | `unprivileged=1`, `nesting=1`, `onboot=1`, `/dev/net/tun` | Open WebUI (Docker, lean remote-only config), Tailscale, `ollama-host-proxy.service` |
+| **105** | Private AI Gateway | 2c / 1.5 GiB / 1.0 GiB / 18 GiB | `unprivileged=1`, `nesting=1`, `onboot=1`, `/dev/net/tun` | Open WebUI (Docker, lean remote-only config), Tailscale, `ollama-host-proxy.service` |
 
 **Host Storage & Kernel Tuning (`pve`):**
 - **Thin Pool:** `local-lvm` (`~363 GiB` thin pool) + dedicated `60 GiB` `rclone-cache` logical volume; periodic `pct fstrim` reclamation.
@@ -89,9 +89,10 @@ The Intel N100 host has no discrete GPU. Rather than paying for an always-on clo
 
 - **Lean Open WebUI Container (CT 105):** Runs with local RAG embedding, STT, and TTS engines disabled (`~660 MiB` RAM used) on host networking, reachable privately over Tailscale.
 - **Smart Virtual Ollama Proxy (`ollama-host-proxy.service`):**
-  - Always exposes a curated catalog of **11 models** across high-VRAM (`qwen3.8:27b-q8_0`, `qwen3-coder-next`, `qwen4`, `llama3.3:70b`, `deepseek-r1:70b`, `gpt-oss:120b`) and L4-compatible tiers (`qwen3.5:9b`, `qwen3-coder:30b`, `devstral-small-2`, and abliterated research models) even while no GPU is running.
-  - Maps each model to its minimum VRAM tier (`G4 96 GB` → `A100 80 GB` → `L4 24 GB`). If the required GPU is unavailable, streams a clear error directly into chat suggesting compatible fallback models.
-  - Rewrites `Host: localhost:11434` on proxied requests to satisfy Ollama's strict host-header check over Tailscale.
+  - Always exposes a curated, category-tagged catalog of **18 models** across **General/Reasoning** (`gpt-oss:120b`, `deepseek-r1:70b`, `llama3.3:70b`, `qwen3.8:27b-q8_0`, `qwen3.5:9b`), **Coding/SWE** (`qwen4`, `qwen3-coder-next`, `qwen3-coder:30b`, `devstral-small-2`), **Cybersecurity** (`Foundation-Sec-8B`, `WhiteRabbitNeo`), and **Abliterated/Uncensored** research tiers even while no GPU is running.
+  - Supports in-chat slash commands inside Open WebUI (`/start g4`, `/start a100`, `/start l4`, `/status`, `/rm <model>`, `/stop`, `/help`) for optional pre-warming and manual runtime management without resetting the idle timer on read-only checks.
+  - Maps each model to its minimum VRAM tier (`G4 96 GB` → `A100 80 GB` → `L4 24 GB`), blocks oversized model pulls onto an active L4, skips GPU boot on background non-streaming UI requests (title/tag generation), and streams live status + keepalive updates during cold starts and pulls.
+  - Rewrites `Host: localhost:11434` on proxied requests to satisfy Ollama's strict host-header check over Tailscale, and serves clean `200` stubs for `/api/version` and `/api/ps` while offline.
 - **Ephemeral Worker Bootstrap:**
   - Provisions runtimes via `create_runtime` (with UUID `requestId` idempotency and `DEADLINE_EXCEEDED` retry).
   - Bootstraps `zstd`, **Tailscale** (`--tun=userspace-networking`, reusable **ephemeral** auth key), and **Ollama** bound strictly to `127.0.0.1:11434` exposed only to the tailnet via `tailscale serve --bg --tcp 11434`.
